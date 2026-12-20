@@ -30,77 +30,41 @@ import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Locale
 
-private val pine = Color(0xff145743)
-private val wide = Modifier.fillMaxWidth()
-private fun Double.display() = toBigDecimal().stripTrailingZeros().toPlainString()
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.*
+import java.time.YearMonth
+
+private val coal=Color(0xff282828)
+private val cream=Color(0xfffbf1c7)
+private val olive=Color(0xffd2d66b)
+private val orange=Color(0xfff29d61)
+private val panel=Color(0xff3c3836)
+private val muted=Color(0xffd5c4a1)
+private val wide=Modifier.fillMaxWidth()
+private val round=RoundedCornerShape(22.dp)
+private val ru=Locale("ru")
+private val palette=darkColorScheme(
+    primary=orange,onPrimary=coal,secondary=olive,onSecondary=coal,
+    background=coal,onBackground=cream,surface=coal,onSurface=cream,
+    surfaceVariant=panel,onSurfaceVariant=muted,outline=Color(0xffa89984),
+    secondaryContainer=Color(0xff554333),onSecondaryContainer=cream,
+    error=Color(0xffff9786))
+private fun LocalDate.label()=format(DateTimeFormatter.ofPattern("d MMMM yyyy",ru))
 
 class MainActivity:ComponentActivity() {
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
-            MaterialTheme(colorScheme=lightColorScheme(primary=pine, background=Color(0xfff7f8f3))) {
+            MaterialTheme(colorScheme=palette) {
                 Surface(Modifier.fillMaxSize()) { Diary() }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Diary() {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("diary",0) }
-    var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
-    val day = LocalDate.parse(date)
-    var meals by remember(date) { mutableStateOf(decode(prefs.getString(date,"[]")!!)) }
-    var mode by rememberSaveable { mutableStateOf("") }
-    var index by rememberSaveable { mutableIntStateOf(-1) }
-    val title = day.format(DateTimeFormatter.ofPattern("d MMMM yyyy",Locale("ru")))
-    Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        if(mode.isNotEmpty()) {
-            BackHandler { mode="" }
-            TextButton(onClick={ mode="" }) { Text("‹  Дневник   ·   $title") }
-            Editor(mode,meals.getOrNull(index)) { entry ->
-                val updated = meals.toMutableList()
-                if(entry == null) updated.removeAt(index)
-                else if(index < 0) updated.add(entry) else updated[index] = entry
-                prefs.edit().putString(date,encode(updated)).apply()
-                meals = updated
-                mode = ""
-            }
-        } else {
-            Text("Порция",style=MaterialTheme.typography.headlineLarge,color=pine)
-            Row(wide,Arrangement.SpaceBetween,Alignment.CenterVertically) {
-                TextButton(onClick={date=day.minusDays(1).toString()}) { Text("Вчера".takeIf { day==LocalDate.now() } ?: "Назад") }
-                Text(title)
-                TextButton(onClick={date=day.plusDays(1).toString()}, enabled=day<LocalDate.now()) { Text("Далее") }
-            }
-            Card(wide,colors=CardDefaults.cardColors(containerColor=pine,contentColor=Color.White)) {
-                Column(Modifier.padding(22.dp)) {
-                    Text(if(day==LocalDate.now()) "Сегодня" else "За день")
-                    Text("${meals.sumOf { it.calories.toLong() }} ккал",style=MaterialTheme.typography.displaySmall)
-                    Text("Всего блюд · ${meals.size}")
-                }
-            }
-            fun start(source:String) { index=-1; mode=source }
-            Button(onClick={start("manual")},modifier=wide) { Text("+   Добавить вручную") }
-            Row(wide,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick={start("code")},modifier=Modifier.weight(1f)) { Text("Штрихкод") }
-                OutlinedButton(onClick={start("photo")},modifier=Modifier.weight(1f)) { Text("Фото еды") }
-            }
-            if(meals.isEmpty()) Text("Здесь появятся блюда за выбранный день.")
-            else Text("Нажмите на блюдо, чтобы изменить запись",style=MaterialTheme.typography.bodySmall)
-            meals.forEachIndexed { i,m ->
-                Row(wide.clickable { index=i; mode="edit" }.padding(vertical=10.dp),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(m.name,style=MaterialTheme.typography.titleMedium)
-                        Text("${m.grams.display()} г")
-                    }
-                    Text("${m.calories} ккал",color=pine)
-                }
-                HorizontalDivider()
             }
         }
     }
@@ -111,6 +75,9 @@ private fun Editor(mode:String, initial:Meal?, save:(Meal?)->Unit) {
     var name by rememberSaveable { mutableStateOf(initial?.name.orEmpty()) }
     var grams by rememberSaveable { mutableStateOf(initial?.grams?.display() ?: "100") }
     var density by rememberSaveable { mutableStateOf(initial?.density?.display().orEmpty()) }
+    var protein by rememberSaveable { mutableStateOf(initial?.protein?.display().orEmpty()) }
+    var fat by rememberSaveable { mutableStateOf(initial?.fat?.display().orEmpty()) }
+    var carbs by rememberSaveable { mutableStateOf(initial?.carbs?.display().orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -127,6 +94,9 @@ private fun Editor(mode:String, initial:Meal?, save:(Meal?)->Unit) {
     }
     fun lookup(block:()->Meal) = runTask {
         val result = withContext(Dispatchers.IO) { block() }
+        protein=result.protein?.display().orEmpty()
+        fat=result.fat?.display().orEmpty()
+        carbs=result.carbs?.display().orEmpty()
         name=result.name
         grams=result.grams.display()
         density=result.density.display()
@@ -199,8 +169,16 @@ private fun Editor(mode:String, initial:Meal?, save:(Meal?)->Unit) {
     Field("Название",name,!busy,KeyboardType.Text) { name=it.take(120) }
     Field("Масса, г",grams,!busy) { grams=it }
     Field("Ккал на 100 г",density,!busy) { density=it }
-    val meal=runCatching { Meal(name.trim(),grams.replace(',','.').toDouble(),density.replace(',','.').toDouble()) }.getOrNull()
-    Text(meal?.let { "В порции · ${it.calories} ккал" } ?: "Укажите название, массу больше нуля и 0–1000 ккал на 100 г.")
+    Text("БЖУ на 100 г · необязательно",style=MaterialTheme.typography.titleMedium)
+    Text("Если значение неизвестно, оставьте поле пустым.",color=muted)
+    Field("Белки, г",protein,!busy) { protein=it }
+    Field("Жиры, г",fat,!busy) { fat=it }
+    Field("Углеводы, г",carbs,!busy) { carbs=it }
+    val meal=mealFromInput(name,grams,density,listOf(protein,fat,carbs))
+    if(meal!=null) {
+        Text("В порции · ${meal.calories} ккал",color=olive,style=MaterialTheme.typography.titleLarge)
+        Text(macroLine(meal.portion))
+    } else Text("Нужны название, масса больше нуля и 0–1000 ккал на 100 г. БЖУ — от 0 до 100 г или пусто.",color=muted)
     Button(onClick={save(meal!!)},modifier=wide,enabled=meal!=null && !busy) { Text("Сохранить") }
     if(initial!=null) {
         var confirm by remember { mutableStateOf(false) }
@@ -214,5 +192,286 @@ private fun Editor(mode:String, initial:Meal?, save:(Meal?)->Unit) {
 @Composable
 private fun Field(label:String,value:String,enabled:Boolean,type:KeyboardType=KeyboardType.Decimal,change:(String)->Unit) {
     OutlinedTextField(value,change,wide,enabled=enabled,label={Text(label)},singleLine=true,
-        keyboardOptions=KeyboardOptions(keyboardType=type))
+        shape=RoundedCornerShape(16.dp),keyboardOptions=KeyboardOptions(keyboardType=type))
+}
+
+private fun macroLine(values:List<Double?>) = listOf("Б","Ж","У").zip(values)
+    .joinToString("     ") { (k,v) -> "$k  "+(v?.let { "${it.short()} г" } ?: "—") }
+
+@Composable
+private fun Tile(content:@Composable ColumnScope.()->Unit) {
+    Surface(wide,shape=round,color=panel) {
+        Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+    }
+}
+
+@Composable
+private fun Diary() {
+    val context=LocalContext.current
+    val prefs=remember { context.getSharedPreferences("diary",0) }
+    val today=LocalDate.now()
+    var date by rememberSaveable { mutableStateOf(today.toString()) }
+    val day=LocalDate.parse(date)
+    var revision by remember { mutableIntStateOf(0) }
+    val entries=remember(revision) {
+        prefs.all.mapNotNull { (key,value) ->
+            val d=runCatching { LocalDate.parse(key) }.getOrNull()
+            d?.let { it to decode(value as String) }
+        }.toMap()
+    }
+    val weights=remember(revision) {
+        prefs.all.filterKeys { it.startsWith("kg:") }.mapKeys { LocalDate.parse(it.key.drop(3)) }
+            .mapValues { it.value.toString().number()!! }.toSortedMap(reverseOrder())
+    }
+    val meals=entries[day].orEmpty()
+    val goal=prefs.getString("goal",null)?.number()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var mode by rememberSaveable { mutableStateOf("") }
+    var index by rememberSaveable { mutableIntStateOf(-1) }
+    var monthly by rememberSaveable { mutableStateOf(false) }
+    val tabs=listOf("Дневник","Статистика","Вес")
+    val icons=listOf(Icons.Default.Home,Icons.AutoMirrored.Filled.List,Icons.Default.Person)
+    fun select(d:LocalDate) { date=d.toString(); mode="" }
+    fun start(source:String) { index=-1; mode=source }
+    BackHandler(mode!="" || tab!=0) { if(mode!="") mode="" else tab=0 }
+    Column(Modifier.safeDrawingPadding().imePadding()) {
+        key(mode,tab,date) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
+                .padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                if(mode!="") {
+                    TextButton(onClick={mode=""}) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack,null)
+                        Text("  ${tabs[tab]} · ${day.label()}")
+                    }
+                }
+                when(mode) {
+                    "calendar" -> CalendarView(day,today,entries.filterValues { it.isNotEmpty() }.keys + weights.keys,::select)
+                    "goal" -> {
+                        Text("Дневная цель",style=MaterialTheme.typography.headlineMedium)
+                        Text("Укажите свою цель для всех дней. Оставьте поле пустым, чтобы убрать её.")
+                        var text by rememberSaveable { mutableStateOf(goal?.display().orEmpty()) }
+                        Field("Ккал в день",text,true) { text=it }
+                        val value=text.number()
+                        Button(onClick={
+                            prefs.edit().putString("goal",value?.toString()).apply()
+                            revision++
+                            mode=""
+                        },enabled=text.isBlank() || (value!=null && value>0 && value<=100000),modifier=wide) { Text("Сохранить") }
+                    }
+                    "" -> {
+                        Row(wide,Arrangement.SpaceBetween,Alignment.CenterVertically) {
+                            Text(if(tab==0) "Порция" else tabs[tab],style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                            if(day!=today) TextButton(onClick={select(today)}) { Text("Сегодня") }
+                        }
+                        Row(wide,Arrangement.SpaceBetween,Alignment.CenterVertically) {
+                            TextButton(onClick={select(day.minusDays(1))},contentPadding=PaddingValues(4.dp)) {
+                                Text(if(day==today) "Вчера" else "Назад")
+                            }
+                            OutlinedButton(onClick={mode="calendar"},modifier=Modifier.weight(1f).heightIn(min=48.dp),
+                                contentPadding=PaddingValues(4.dp)) {
+                                Icon(Icons.Default.DateRange,"Календарь")
+                                Text("  ${day.label()}")
+                            }
+                            TextButton(onClick={select(day.plusDays(1))},enabled=day<today,contentPadding=PaddingValues(4.dp)) { Text("Далее") }
+                        }
+                        when(tab) {
+                            0 -> {
+                                val totals=summary(entries,day,false)
+                                val kcal=totals.first().total ?: 0.0
+                                Tile {
+                                    Text(if(day==today) "Сегодня" else "За день",color=muted)
+                                    Text("${kcal.short()} ккал",color=olive,style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold)
+                                    if(goal!=null) {
+                                        val ratio=kcal/goal
+                                        LinearProgressIndicator(progress={ratio.coerceIn(0.0,1.0).toFloat()},
+                                            modifier=wide.height(9.dp).clip(round),color=olive,trackColor=coal)
+                                        Text("${(ratio*100).short()} % от цели · ${goal.display()} ккал")
+                                    }
+                                    Text(macroLine(totals.drop(1).map { it.total }))
+                                    if(meals.isEmpty()) Text("Нет записей",color=muted)
+                                    else if(totals.any { it.total==null }) Text("— нет полных данных",color=muted)
+                                    TextButton(onClick={mode="goal"}) { Text(if(goal==null) "Задать цель" else "Изменить цель") }
+                                }
+                                Button(onClick={start("manual")},modifier=wide.heightIn(min=52.dp)) {
+                                    Icon(Icons.Default.Add,null)
+                                    Text("  Добавить вручную")
+                                }
+                                Row(wide,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    OutlinedButton(onClick={start("code")},modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(6.dp)) {
+                                        Icon(Icons.Default.Search,null); Text(" Штрихкод")
+                                    }
+                                    OutlinedButton(onClick={start("photo")},modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(6.dp)) {
+                                        Icon(Icons.Default.AddCircle,null); Text(" Фото еды")
+                                    }
+                                }
+                                if(meals.isNotEmpty()) Text("Блюда · ${meals.size}",style=MaterialTheme.typography.titleMedium)
+                                meals.forEachIndexed { i,m ->
+                                    Surface(onClick={index=i; mode="edit"},modifier=wide,shape=round,color=panel) {
+                                        Column(Modifier.padding(16.dp)) {
+                                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                                Text(m.name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                                Text("${m.calories} ккал",color=olive)
+                                                Icon(Icons.Default.Edit,"Изменить",Modifier.padding(start=10.dp).size(18.dp),tint=muted)
+                                            }
+                                            Text("${m.grams.display()} г   ·   ${macroLine(m.portion)}",color=muted,style=MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                            1 -> Stats(entries,day,monthly) { monthly=it }
+                            2 -> Weight(day,weights,::select) { kg ->
+                                prefs.edit().putString("kg:$date",kg.toString()).apply()
+                                revision++
+                            }
+                        }
+                    }
+                    else -> Editor(mode,meals.getOrNull(index)) { entry ->
+                        val updated=meals.toMutableList()
+                        if(entry==null) updated.removeAt(index)
+                        else if(index<0) updated.add(entry) else updated[index]=entry
+                        prefs.edit().putString(date,encode(updated)).apply()
+                        revision++
+                        mode=""
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        if(mode=="") NavigationBar(containerColor=panel,windowInsets=WindowInsets(0,0,0,0)) {
+            tabs.forEachIndexed { i,label ->
+                NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Icon(icons[i],null)},label={Text(label)})
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarView(selected:LocalDate,today:LocalDate,marked:Set<LocalDate>,choose:(LocalDate)->Unit) {
+    var cursor by rememberSaveable { mutableStateOf(YearMonth.from(selected).toString()) }
+    var annual by rememberSaveable { mutableStateOf(false) }
+    val month=YearMonth.parse(cursor)
+    val current=YearMonth.from(today)
+    val monthName=DateTimeFormatter.ofPattern("LLLL",ru)
+    fun move(delta:Long) {
+        cursor=(if(annual) month.plusYears(delta) else month.plusMonths(delta)).toString()
+    }
+    Row(wide,Arrangement.SpaceBetween,Alignment.CenterVertically) {
+        Text("Календарь",style=MaterialTheme.typography.headlineMedium)
+        TextButton(onClick={choose(today)}) { Text("Сегодня") }
+    }
+    Row(wide,Arrangement.spacedBy(8.dp)) {
+        FilterChip(!annual,{annual=false},{Text("Месяц")},modifier=Modifier.heightIn(min=48.dp))
+        FilterChip(annual,{annual=true},{Text("Год")},modifier=Modifier.heightIn(min=48.dp))
+    }
+    Row(wide,Arrangement.SpaceBetween,Alignment.CenterVertically) {
+        IconButton(onClick={move(-1)}) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack,if(annual) "Предыдущий год" else "Предыдущий месяц")
+        }
+        Text(if(annual) month.year.toString() else month.format(DateTimeFormatter.ofPattern("LLLL yyyy",ru)),
+            style=MaterialTheme.typography.titleLarge,color=olive)
+        IconButton(onClick={move(1)},enabled=if(annual) month.year<current.year else month<current) {
+            Icon(Icons.AutoMirrored.Filled.ArrowForward,if(annual) "Следующий год" else "Следующий месяц")
+        }
+    }
+    if(annual) {
+        (1..12).chunked(2).forEach { row ->
+            Row(wide,Arrangement.spacedBy(10.dp)) {
+                row.forEach { n ->
+                    val target=month.withMonth(n)
+                    FilledTonalButton(onClick={cursor=target.toString(); annual=false},
+                        enabled=target<=current,modifier=Modifier.weight(1f).heightIn(min=48.dp)) {
+                        Text(target.format(monthName))
+                    }
+                }
+            }
+        }
+    } else {
+        Column {
+            Row(wide) {
+                listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс").forEach {
+                    Box(Modifier.weight(1f).height(36.dp),Alignment.Center) { Text(it,color=muted) }
+                }
+            }
+            calendarCells(month).chunked(7).forEach { row ->
+                Row(wide) {
+                    row.forEach { d ->
+                        if(d==null) Spacer(Modifier.weight(1f)) else {
+                            val active=d==selected
+                            val bg=if(active) orange else Color.Transparent
+                            val fg=when {
+                                active -> coal
+                                d>today -> muted.copy(alpha=0.4f)
+                                d==today -> orange
+                                else -> cream
+                            }
+                            Box(Modifier.weight(1f).height(52.dp).clip(round).background(bg)
+                                .clickable(enabled=d<=today) { choose(d) }
+                                .semantics { contentDescription=d.label(); this.selected=active },Alignment.Center) {
+                                Text(d.dayOfMonth.toString(),color=fg)
+                                if(d in marked) Box(Modifier.align(Alignment.BottomCenter).padding(bottom=5.dp)
+                                    .size(5.dp).background(if(active) coal else olive,round))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text("●  Есть блюда или запись веса",color=olive)
+    }
+}
+
+@Composable
+private fun Stats(entries:Map<LocalDate,List<Meal>>,day:LocalDate,monthly:Boolean,change:(Boolean)->Unit) {
+    Row(wide,Arrangement.spacedBy(12.dp)) {
+        FilterChip(!monthly,{change(false)},{Text("День")},modifier=Modifier.heightIn(min=48.dp))
+        FilterChip(monthly,{change(true)},{Text("Месяц")},modifier=Modifier.heightIn(min=48.dp))
+    }
+    val stats=summary(entries,day,monthly)
+    Text(if(monthly) day.format(DateTimeFormatter.ofPattern("LLLL yyyy",ru)) else day.label(),
+        style=MaterialTheme.typography.titleLarge,color=olive)
+    if(stats[0].days==0) {
+        Tile { Text("Нет записей о еде") }
+        return
+    }
+    if(monthly) Text("Итог и среднее за дни с полными данными по каждому показателю. Делитель указан в каждой строке.",color=muted)
+    Tile {
+        listOf("Калории","Белки","Жиры","Углеводы").forEachIndexed { i,label ->
+            val metric=stats[i]
+            val unit=if(i==0) "ккал" else "г"
+            if(i>0) HorizontalDivider(color=muted.copy(alpha=0.25f))
+            Row(wide,Arrangement.SpaceBetween) {
+                Text(label,style=MaterialTheme.typography.titleMedium)
+                Text(metric.total?.let { "${it.short()} $unit" } ?: "Нет данных",color=olive)
+            }
+            if(monthly && metric.total!=null) {
+                Text("Среднее ${metric.average!!.short()} $unit · дней: ${metric.days} из ${stats[0].days}",color=muted)
+            }
+        }
+    }
+    if(!monthly && stats.any { it.total==null }) Text("Для части блюд не указаны БЖУ.",color=muted)
+}
+
+@Composable
+private fun Weight(day:LocalDate,weights:Map<LocalDate,Double>,select:(LocalDate)->Unit,save:(Double)->Unit) {
+    var input by rememberSaveable(day) { mutableStateOf(weights[day]?.display().orEmpty()) }
+    val value=input.number()
+    Tile {
+        Text(day.label(),color=olive,style=MaterialTheme.typography.titleLarge)
+        Field("Вес, кг",input,true) { input=it }
+        Button(onClick={save(value!!)},enabled=value!=null && value>0 && value<=2000,modifier=wide.heightIn(min=48.dp)) {
+            Text(if(day in weights) "Обновить вес" else "Записать вес")
+        }
+        Text("Одна запись на дату. Вес хранится только на устройстве.",color=muted)
+    }
+    Text("История веса",style=MaterialTheme.typography.titleLarge)
+    if(weights.isEmpty()) Text("Нет записей",color=muted)
+    weights.forEach { (date,kg) ->
+        Surface(onClick={select(date); input=kg.display()},modifier=wide,shape=round,color=panel) {
+            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text(date.label(),Modifier.weight(1f))
+                Text("${kg.display()} кг",color=olive)
+                Icon(Icons.Default.Edit,"Исправить вес",Modifier.padding(start=10.dp).size(18.dp))
+            }
+        }
+    }
 }
