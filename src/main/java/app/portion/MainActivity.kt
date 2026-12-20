@@ -40,16 +40,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.*
 import java.time.YearMonth
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import kotlin.math.roundToInt
 
-private val coal=Color(0xff282828)
+private val coal=Color(0xff211f1e)
 private val cream=Color(0xfffbf1c7)
 private val olive=Color(0xffd2d66b)
 private val orange=Color(0xfff29d61)
-private val panel=Color(0xff3c3836)
+private val panel=Color(0xff35312f)
 private val muted=Color(0xffd5c4a1)
 private val wide=Modifier.fillMaxWidth()
-private val round=RoundedCornerShape(22.dp)
+private val round=RoundedCornerShape(20.dp)
 private val ru=Locale("ru")
+private val figures=TextStyle(fontFeatureSettings="tnum")
 private val palette=darkColorScheme(
     primary=orange,onPrimary=coal,secondary=olive,onSecondary=coal,
     background=coal,onBackground=cream,surface=coal,onSurface=cream,
@@ -59,12 +69,33 @@ private val palette=darkColorScheme(
 private fun LocalDate.label()=format(DateTimeFormatter.ofPattern("d MMMM yyyy",ru))
 
 class MainActivity:ComponentActivity() {
+    private var today by mutableStateOf(LocalDate.now())
+    private val dates=object:BroadcastReceiver() {
+        override fun onReceive(context:Context,intent:Intent) { today=LocalDate.now() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        today=LocalDate.now()
+        ContextCompat.registerReceiver(this,dates,IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        },ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onStop() {
+        unregisterReceiver(dates)
+        super.onStop()
+    }
+
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
+        Goals(getSharedPreferences("diary",0)).migrate(LocalDate.now())
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             MaterialTheme(colorScheme=palette) {
-                Surface(Modifier.fillMaxSize()) { Diary() }
+                Surface(Modifier.fillMaxSize()) { Diary(today) }
             }
         }
     }
@@ -201,15 +232,15 @@ private fun macroLine(values:List<Double?>) = listOf("Б","Ж","У").zip(values)
 @Composable
 private fun Tile(content:@Composable ColumnScope.()->Unit) {
     Surface(wide,shape=round,color=panel) {
-        Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
     }
 }
 
 @Composable
-private fun Diary() {
+private fun Diary(today:LocalDate) {
     val context=LocalContext.current
     val prefs=remember { context.getSharedPreferences("diary",0) }
-    val today=LocalDate.now()
+    val goals=remember { Goals(prefs) }
     var date by rememberSaveable { mutableStateOf(today.toString()) }
     val day=LocalDate.parse(date)
     var revision by remember { mutableIntStateOf(0) }
@@ -224,7 +255,9 @@ private fun Diary() {
             .mapValues { it.value.toString().number()!! }.toSortedMap(reverseOrder())
     }
     val meals=entries[day].orEmpty()
-    val goal=prefs.getString("goal",null)?.number()
+    val history=remember(revision) { goals.history() }
+    val goal=goalAt(history,day)
+    val currentGoal=goalAt(history,today)
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var mode by rememberSaveable { mutableStateOf("") }
     var index by rememberSaveable { mutableIntStateOf(-1) }
@@ -248,14 +281,16 @@ private fun Diary() {
                     "calendar" -> CalendarView(day,today,entries.filterValues { it.isNotEmpty() }.keys + weights.keys,::select)
                     "goal" -> {
                         Text("Дневная цель",style=MaterialTheme.typography.headlineMedium)
-                        Text("Укажите свою цель для всех дней. Оставьте поле пустым, чтобы убрать её.")
-                        var text by rememberSaveable { mutableStateOf(goal?.display().orEmpty()) }
+                        Text("С сегодняшнего дня · ${today.label()}",color=olive)
+                        Text("Цель действует каждый день до следующего изменения. Прошлые дни сохранят свои значения.")
+                        Text("Чтобы отменить цель с сегодняшнего дня, очистите поле и сохраните.",color=muted)
+                        var text by rememberSaveable { mutableStateOf(currentGoal?.display().orEmpty()) }
                         Field("Ккал в день",text,true) { text=it }
                         val value=text.number()
                         Button(onClick={
-                            prefs.edit().putString("goal",value?.toString()).apply()
+                            goals.save(value)
                             revision++
-                            mode=""
+                            select(LocalDate.now())
                         },enabled=text.isBlank() || (value!=null && value>0 && value<=100000),modifier=wide) { Text("Сохранить") }
                     }
                     "" -> {
@@ -278,42 +313,34 @@ private fun Diary() {
                             0 -> {
                                 val totals=summary(entries,day,false)
                                 val kcal=totals.first().total ?: 0.0
-                                Tile {
-                                    Text(if(day==today) "Сегодня" else "За день",color=muted)
-                                    Text("${kcal.short()} ккал",color=olive,style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold)
-                                    if(goal!=null) {
-                                        val ratio=kcal/goal
-                                        LinearProgressIndicator(progress={ratio.coerceIn(0.0,1.0).toFloat()},
-                                            modifier=wide.height(9.dp).clip(round),color=olive,trackColor=coal)
-                                        Text("${(ratio*100).short()} % от цели · ${goal.display()} ккал")
-                                    }
-                                    Text(macroLine(totals.drop(1).map { it.total }))
-                                    if(meals.isEmpty()) Text("Нет записей",color=muted)
-                                    else if(totals.any { it.total==null }) Text("— нет полных данных",color=muted)
-                                    TextButton(onClick={mode="goal"}) { Text(if(goal==null) "Задать цель" else "Изменить цель") }
+                                DayTotal(day==today,kcal,goal,currentGoal,totals,meals.isEmpty()) {
+                                    mode="goal"
                                 }
                                 Button(onClick={start("manual")},modifier=wide.heightIn(min=52.dp)) {
                                     Icon(Icons.Default.Add,null)
                                     Text("  Добавить вручную")
                                 }
-                                Row(wide,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                Row(wide,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                                     OutlinedButton(onClick={start("code")},modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(6.dp)) {
-                                        Icon(Icons.Default.Search,null); Text(" Штрихкод")
+                                        FoodIcon(false); Text("  Штрихкод")
                                     }
                                     OutlinedButton(onClick={start("photo")},modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(6.dp)) {
-                                        Icon(Icons.Default.AddCircle,null); Text(" Фото еды")
+                                        FoodIcon(true); Text("  Фото еды")
                                     }
                                 }
-                                if(meals.isNotEmpty()) Text("Блюда · ${meals.size}",style=MaterialTheme.typography.titleMedium)
-                                meals.forEachIndexed { i,m ->
-                                    Surface(onClick={index=i; mode="edit"},modifier=wide,shape=round,color=panel) {
-                                        Column(Modifier.padding(16.dp)) {
-                                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                                Text(m.name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                                                Text("${m.calories} ккал",color=olive)
-                                                Icon(Icons.Default.Edit,"Изменить",Modifier.padding(start=10.dp).size(18.dp),tint=muted)
+                                if(meals.isNotEmpty()) Text("Блюда",style=MaterialTheme.typography.titleMedium,color=muted)
+                                Column {
+                                    meals.forEachIndexed { i,m ->
+                                        if(i>0) HorizontalDivider(color=muted.copy(alpha=0.20f))
+                                        Surface(onClick={index=i; mode="edit"},modifier=wide,shape=RoundedCornerShape(12.dp),color=coal) {
+                                            Column(Modifier.padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                                    Text(m.name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                                    Text("${m.calories} ккал",color=olive,style=MaterialTheme.typography.titleMedium.merge(figures))
+                                                    Icon(Icons.Default.Edit,"Изменить",Modifier.padding(start=10.dp).size(18.dp),tint=muted)
+                                                }
+                                                Text("${m.grams.display()} г   ·   ${macroLine(m.portion)}",color=muted,style=MaterialTheme.typography.bodySmall)
                                             }
-                                            Text("${m.grams.display()} г   ·   ${macroLine(m.portion)}",color=muted,style=MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
@@ -375,7 +402,7 @@ private fun CalendarView(selected:LocalDate,today:LocalDate,marked:Set<LocalDate
     }
     if(annual) {
         (1..12).chunked(2).forEach { row ->
-            Row(wide,Arrangement.spacedBy(10.dp)) {
+            Row(wide,Arrangement.spacedBy(12.dp)) {
                 row.forEach { n ->
                     val target=month.withMonth(n)
                     FilledTonalButton(onClick={cursor=target.toString(); annual=false},
@@ -441,7 +468,7 @@ private fun Stats(entries:Map<LocalDate,List<Meal>>,day:LocalDate,monthly:Boolea
             if(i>0) HorizontalDivider(color=muted.copy(alpha=0.25f))
             Row(wide,Arrangement.SpaceBetween) {
                 Text(label,style=MaterialTheme.typography.titleMedium)
-                Text(metric.total?.let { "${it.short()} $unit" } ?: "Нет данных",color=olive)
+                Text(metric.total?.let { "${it.short()} $unit" } ?: "Нет данных",color=olive,style=MaterialTheme.typography.titleMedium.merge(figures))
             }
             if(monthly && metric.total!=null) {
                 Text("Среднее ${metric.average!!.short()} $unit · дней: ${metric.days} из ${stats[0].days}",color=muted)
@@ -471,6 +498,66 @@ private fun Weight(day:LocalDate,weights:Map<LocalDate,Double>,select:(LocalDate
                 Text(date.label(),Modifier.weight(1f))
                 Text("${kg.display()} кг",color=olive)
                 Icon(Icons.Default.Edit,"Исправить вес",Modifier.padding(start=10.dp).size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayTotal(isToday:Boolean,kcal:Double,goal:Double?,current:Double?,
+                     totals:List<Metric>,empty:Boolean,edit:()->Unit) {
+    Surface(wide,shape=round,color=panel) {
+        Column(Modifier.padding(start=16.dp,end=16.dp,top=4.dp,bottom=16.dp)) {
+            Row(wide,Arrangement.SpaceBetween,Alignment.CenterVertically) {
+                Text(if(isToday) "Сегодня" else "За день",color=muted)
+                TextButton(onClick=edit,contentPadding=PaddingValues(horizontal=4.dp),
+                    modifier=Modifier.heightIn(min=48.dp)) {
+                    Icon(Icons.Default.Edit,null,Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if(current==null) "Задать цель" else "Изменить цель")
+                }
+            }
+            Text("${kcal.short()} ккал",color=olive,style=MaterialTheme.typography.displaySmall.merge(figures),
+                fontWeight=FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            if(goal!=null) {
+                val ratio=kcal/goal
+                LinearProgressIndicator(progress={ratio.coerceIn(0.0,1.0).toFloat()},
+                    modifier=wide.height(8.dp).clip(round),color=olive,trackColor=coal,
+                    gapSize=0.dp,drawStopIndicator={})
+                Spacer(Modifier.height(8.dp))
+                Text("${(ratio*100).roundToInt()} % от цели · ${goal.display()} ккал",style=MaterialTheme.typography.bodyMedium.merge(figures))
+            } else Text(if(isToday) "Цель не задана" else "Нет цели на эту дату",color=muted)
+            Spacer(Modifier.height(16.dp))
+            if(empty) Text("Нет записей",color=muted)
+            else {
+                Row(wide) {
+                    listOf("Белки","Жиры","Углеводы").forEachIndexed { i,label ->
+                        Column(Modifier.weight(1f)) {
+                            Text(label,color=muted,style=MaterialTheme.typography.labelLarge)
+                            Text(totals[i+1].total?.let { "${it.short()} г" } ?: "—",
+                                style=MaterialTheme.typography.titleMedium.merge(figures))
+                        }
+                    }
+                }
+                if(totals.any { it.total==null }) Text("— нет полных данных",color=muted,style=MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoodIcon(camera:Boolean) {
+    val tint=LocalContentColor.current
+    Canvas(Modifier.size(20.dp)) {
+        val u=size.width/20f
+        if(camera) {
+            drawRoundRect(tint,Offset(u,5*u),Size(18*u,12*u),CornerRadius(2*u),style=Stroke(1.6f*u))
+            drawCircle(tint,3.4f*u,Offset(10*u,11*u),style=Stroke(1.6f*u))
+            drawRect(tint,Offset(7*u,2*u),Size(6*u,3*u))
+        } else {
+            for(x in listOf(1,4,6,10,13,15,18)) {
+                drawLine(tint,Offset(x*u,3*u),Offset(x*u,17*u),if(x==10) 2.5f*u else 1.4f*u)
             }
         }
     }

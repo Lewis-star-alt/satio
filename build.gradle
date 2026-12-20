@@ -9,8 +9,8 @@ android {
     defaultConfig {
         minSdk 28
         targetSdk 35
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
         manifestPlaceholders = [portionLabel: 'Порция']
     }
     buildFeatures { compose true }
@@ -18,7 +18,7 @@ android {
         preview {
             initWith release
             applicationIdSuffix '.preview'
-            manifestPlaceholders = [portionLabel: 'Порция 1.1']
+            manifestPlaceholders = [portionLabel: 'Порция 1.2']
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
             minifyEnabled true

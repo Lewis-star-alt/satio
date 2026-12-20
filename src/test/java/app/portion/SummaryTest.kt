@@ -55,4 +55,13 @@ class SummaryTest {
         assertEquals(listOf(3.0,0.0,null),meal.portion)
         assertEquals(food.product("12345678").nutrients,meal.nutrients)
     }
+    @Test fun effectiveDatesAndCancellation() {
+        val d=LocalDate.of(2025,12,31)
+        val history=mapOf(d.plusDays(5) to "",d to "1850",d.plusDays(2) to "2110.5")
+        assertNull(goalAt(history,d.minusDays(1)))
+        assertEquals(1850.0,goalAt(history,d.plusDays(1))!!,0.0)
+        assertEquals(2110.5,goalAt(history,d.plusDays(2))!!,0.0)
+        assertEquals(2110.5,goalAt(history,d.plusDays(4))!!,0.0)
+        assertNull(goalAt(history,d.plusYears(1)))
+    }
 }

@@ -40,3 +40,7 @@ fun calendarCells(month:YearMonth):List<LocalDate?> {
         if(d in 1..month.lengthOfMonth()) month.atDay(d) else null
     }
 }
+
+// Пустая строка — явная отмена. Отсутствующий ключ означает продолжение предыдущей цели.
+fun goalAt(history:Map<LocalDate,String>,day:LocalDate):Double? =
+    history.entries.filter { it.key<=day }.maxByOrNull { it.key }?.value?.number()?.takeIf { it>0 }
